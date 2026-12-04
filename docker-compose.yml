@@ -7,25 +7,55 @@ services:
       - "6379:6379"
     volumes:
       - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   stun-server:
     build: ./server
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      FLASK_DEBUG: "0"
     ports:
       - "5000:5000"
     depends_on:
-      - redis
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   peer1:
     build: ./peer
+    environment:
+      DISCOVERY_SERVER_URL: http://stun-server:5000
+      PEER_USERNAME: peer1
+      PEER_HOST: 0.0.0.0
+      PEER_ADVERTISE_HOST: peer1
+      PEER_PORT: "6000"
+      DOWNLOAD_DIR: /data/downloads
     depends_on:
-      - stun-server
+      stun-server:
+        condition: service_healthy
     stdin_open: true
     tty: true
 
   peer2:
     build: ./peer
+    environment:
+      DISCOVERY_SERVER_URL: http://stun-server:5000
+      PEER_USERNAME: peer2
+      PEER_HOST: 0.0.0.0
+      PEER_ADVERTISE_HOST: peer2
+      PEER_PORT: "6000"
+      DOWNLOAD_DIR: /data/downloads
     depends_on:
-      - stun-server
+      stun-server:
+        condition: service_healthy
     stdin_open: true
     tty: true
 

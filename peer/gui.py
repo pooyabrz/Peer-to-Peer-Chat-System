@@ -6,6 +6,15 @@ import requests
 import json
 import os
 import time
+from config import (
+    DISCOVERY_SERVER_URL,
+    PEER_HOST,
+    PEER_ADVERTISE_HOST,
+    PEER_PORT,
+    PEER_USERNAME,
+    REQUEST_TIMEOUT,
+)
+from core.discovery import DiscoveryClient
 
 class PeerApp:
     def __init__(self, root):
@@ -47,10 +56,11 @@ class PeerApp:
         self.status_label = tk.Label(root, text="Status: Not registered")
         self.status_label.pack()
         # Variables
-        self.username = None
-        self.ip = None
-        self.port = None
-        self.server_url = "http://localhost:5000"
+        self.username = PEER_USERNAME
+        self.ip = PEER_HOST
+        self.advertise_ip = PEER_ADVERTISE_HOST
+        self.port = PEER_PORT
+        self.discovery = DiscoveryClient(DISCOVERY_SERVER_URL, REQUEST_TIMEOUT)
         self.tcp_server = None
         self.client_socket = None
         self.connected_peer = None
@@ -78,23 +88,24 @@ class PeerApp:
             data = client.recv(1024).decode('utf-8')
             if data.startswith("CONNECT_REQUEST:"):
                 requester = data.split(":")[1]
-                # Prompt accept
-                response = messagebox.askyesno("Connection Request", f"Accept connection from {requester}?")
-                if response:
-                    client.send("CONNECT_ACCEPT".encode('utf-8'))
-                    self.connected_peer = requester
-                    self.show_chat()
-                    threading.Thread(target=self.receive_msgs, args=(client,)).start()
-                else:
-                    client.send("CONNECT_REJECT".encode('utf-8'))
-                    client.close()
+                self.root.after(0, self._prompt_connection, client, requester)
         except:
             client.close()
 
+    def _prompt_connection(self, client, requester):
+        if messagebox.askyesno("Connection Request", f"Accept connection from {requester}?"):
+            client.send("CONNECT_ACCEPT".encode('utf-8'))
+            self.connected_peer = requester
+            self.show_chat()
+            threading.Thread(target=self.receive_msgs, args=(client,), daemon=True).start()
+        else:
+            client.send("CONNECT_REJECT".encode('utf-8'))
+            client.close()
+
     def register(self):
-        username = self.username_entry.get()
-        ip = self.ip_entry.get() or '127.0.0.1'
-        port_str = self.port_entry.get() or "6000"
+        username = self.username_entry.get() or PEER_USERNAME
+        ip = self.ip_entry.get() or PEER_HOST
+        port_str = self.port_entry.get() or str(PEER_PORT)
         if not username:
             messagebox.showerror("Error", "Username required")
             return
@@ -103,10 +114,9 @@ class PeerApp:
         except:
             messagebox.showerror("Error", "Invalid port")
             return
-        data = {"username": username, "ip": ip, "port": port}
         try:
-            resp = requests.post(f"{self.server_url}/register", json=data)
-            if resp.status_code == 201:
+            result = self.discovery.register(username, self.advertise_ip, port)
+            if result["_status"] == 201:
                 self.username = username
                 self.ip = ip
                 self.port = port
@@ -116,14 +126,16 @@ class PeerApp:
                 self.peer_frame.pack()
                 self.refresh_peers()
             else:
-                messagebox.showerror("Error", resp.json().get('error', 'Registration failed'))
+                messagebox.showerror("Error", result.get('error', 'Registration failed'))
         except Exception as e:
             messagebox.showerror("Error", f"Server unreachable: {str(e)}")
 
     def refresh_peers(self):
         try:
-            resp = requests.get(f"{self.server_url}/peers")
-            peers = resp.json()
+            result = self.discovery.peers()
+            if result["_status"] != 200:
+                raise RuntimeError(result.get("error", "Failed to fetch peers"))
+            peers = result["peers"]
             self.peer_listbox.delete(0, tk.END)
             for p in peers:
                 if p['username'] != self.username:
@@ -139,9 +151,8 @@ class PeerApp:
         username = item.split(" - ")[0]
         # Get peer info
         try:
-            resp = requests.get(f"{self.server_url}/peerinfo", params={'username': username})
-            if resp.status_code == 200:
-                data = resp.json()
+            data = self.discovery.peer_info(username)
+            if data["_status"] == 200:
                 ip = data['ip']
                 port = data['port']
                 # Connect
@@ -230,20 +241,41 @@ class PeerApp:
                 break
         self.display_msg("Peer disconnected")
         sock.close()
+        self.root.after(0, self._show_peer_list)
+
+    def _show_peer_list(self):
         self.chat_frame.pack_forget()
         self.peer_frame.pack()
 
     def display_msg(self, msg):
+        self.root.after(0, self._display_msg, msg)
+
+    def _display_msg(self, msg):
         self.chat_text.config(state='normal')
         self.chat_text.insert(tk.END, f"{time.strftime('%H:%M:%S')} {msg}\n")
         self.chat_text.config(state='disabled')
         self.chat_text.see(tk.END)
 
     def show_chat(self):
+        self.root.after(0, self._show_chat)
+
+    def _show_chat(self):
         self.peer_frame.pack_forget()
         self.chat_frame.pack()
 
 if __name__ == "__main__":
     root = tk.Tk()
     app = PeerApp(root)
+
+    def shutdown():
+        if app.username:
+            try:
+                app.discovery.unregister(app.username)
+            except requests.RequestException:
+                pass
+        if app.tcp_server:
+            app.tcp_server.close()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", shutdown)
     root.mainloop()

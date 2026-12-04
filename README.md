@@ -59,3 +59,19 @@ This is a Peer-to-Peer chat system with a STUN-like server for peer discovery an
 - Run server
 - Run two peers
 - Register, connect, chat, send file
+
+## Configuration
+
+The discovery server and peers are configurable through environment variables:
+
+- `DISCOVERY_SERVER_URL` - peer discovery base URL
+- `REDIS_URL` - Redis connection URL (for example `redis://redis:6379/0`)
+- `PEER_USERNAME` - persistent CLI/container username
+- `PEER_HOST` - peer listening interface
+- `PEER_PORT` - peer listening port
+- `DOWNLOAD_DIR` - incoming file directory
+- `HEARTBEAT_INTERVAL` - heartbeat interval in seconds
+- `PEER_TTL` - peer registration expiry in seconds
+- `LOG_LEVEL` - application log level
+
+Copy `.env.example` as a starting point. Docker Compose uses the Redis service hostname and does not rely on container `localhost`.

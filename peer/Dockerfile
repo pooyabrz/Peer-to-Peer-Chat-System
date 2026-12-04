@@ -8,6 +8,7 @@ COPY requirements.txt .
 
 RUN pip install -r requirements.txt
 
-COPY peer.py gui.py .
+COPY peer.py gui.py config.py ./
+COPY core ./core
 
 CMD ["python", "peer.py"]

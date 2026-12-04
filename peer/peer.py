@@ -4,26 +4,38 @@ import requests
 import json
 import os
 import time
+from config import (
+    DISCOVERY_SERVER_URL,
+    PEER_HOST,
+    PEER_ADVERTISE_HOST,
+    PEER_PORT,
+    PEER_USERNAME,
+    REQUEST_TIMEOUT,
+)
+from core.discovery import DiscoveryClient
 
 class Peer:
     def __init__(self):
-        self.username = input("Enter username: ")
-        self.ip = input("Enter IP (or press enter for 127.0.0.1): ") or '127.0.0.1'
-        self.port = int(input("Enter port (or press enter for 6000): ") or "6000")
-        self.server_url = "http://localhost:5000"
+        self.username = PEER_USERNAME or input("Enter username: ")
+        self.ip = PEER_HOST
+        self.advertise_ip = PEER_ADVERTISE_HOST
+        self.port = PEER_PORT
+        self.discovery = DiscoveryClient(DISCOVERY_SERVER_URL, REQUEST_TIMEOUT)
         self.tcp_server = None
         self.client_socket = None
         self.connected_peer = None
         self.register()
         self.start_tcp_server()
-        self.main_loop()
 
     def register(self):
-        data = {"username": self.username, "ip": self.ip, "port": self.port}
-        resp = requests.post(f"{self.server_url}/register", json=data)
-        if resp.status_code != 201:
-            print("Registration failed:", resp.json())
-            exit()
+        try:
+            result = self.discovery.register(self.username, self.advertise_ip, self.port)
+        except requests.RequestException as exc:
+            print("Discovery server unreachable:", exc)
+            raise SystemExit(1)
+        if result["_status"] != 201:
+            print("Registration failed:", result.get("error", "Unknown error"))
+            raise SystemExit(1)
         print("Registered")
 
     def start_tcp_server(self):
@@ -64,19 +76,29 @@ class Peer:
                 break
 
     def list_peers(self):
-        resp = requests.get(f"{self.server_url}/peers")
-        peers = resp.json()
-        for p in peers:
+        try:
+            peers = self.discovery.peers()
+        except requests.RequestException as exc:
+            print("Failed to fetch peers:", exc)
+            return
+        if peers.get("_status") != 200:
+            print("Failed to fetch peers:", peers.get("error", "Unknown error"))
+            return
+        peer_list = peers.get("peers", [])
+        for p in peer_list:
             if p['username'] != self.username:
                 print(f"{p['username']} - {p['ip']}:{p['port']}")
 
     def connect_peer(self):
         username = input("Enter peer username: ")
-        resp = requests.get(f"{self.server_url}/peerinfo", params={'username': username})
-        if resp.status_code != 200:
+        try:
+            data = self.discovery.peer_info(username)
+        except requests.RequestException:
+            print("Discovery server unreachable")
+            return
+        if data.get("_status") != 200:
             print("Peer not found")
             return
-        data = resp.json()
         ip = data['ip']
         port = data['port']
         self.client_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -143,4 +165,11 @@ class Peer:
         print("Peer disconnected")
 
 if __name__ == "__main__":
-    Peer()
+    peer = Peer()
+    try:
+        peer.main_loop()
+    finally:
+        try:
+            peer.discovery.unregister(peer.username)
+        except requests.RequestException:
+            pass
